@@ -98,9 +98,9 @@ it("rolls back when ceiling attachment fails", function()
 end)
 
 for _, order in ipairs({ "divergent_first", "contextual_first" }) do
-  it("constructs and adopts shipped divergent with production bootstrap " .. order, function()
+  it("constructs and adopts shipped divergent with the contextual installer set " .. order, function()
     for name in pairs(package.loaded) do
-      if name == "straps" or name == "straps-divergent" or name:match("^straps%.") or name:match("^straps_classifier") then
+      if name == "straps" or name == "straps-divergent" or name:match("^straps%.") then
         package.loaded[name] = nil
       end
     end
@@ -139,8 +139,6 @@ for _, order in ipairs({ "divergent_first", "contextual_first" }) do
       package.loaded["straps.provider"] = mutated(straps .. "/lua/straps/provider.lua",
         'identities["fn.system_prompt_layer.divergent"] = divergent["fn.system_prompt_layer.divergent"]', '')
     end
-    local classifier = straps .. "/../straps-classifier"
-    package.path = classifier .. "/lua/?.lua;" .. classifier .. "/lua/?/init.lua;" .. package.path
     require("straps").setup({ session_dir = vim.fn.tempname(), layers = { editor = false } })
     local actual_registry = require("straps.registry")
     local actual_controller
@@ -179,8 +177,20 @@ for _, order in ipairs({ "divergent_first", "contextual_first" }) do
       config.validate_targets = function() return true end
       return contextual_setup(config)
     end
-    require("straps_classifier").setup({ contextual = { enabled = true,
-      limits = { max_bytes = 1048576, max_depth = 40, max_items = 10000 } } })
+    local run_human, replay, receipts
+    require("straps.loop").install_human_operations(function(run, retry) run_human, replay = run, retry end)
+    require("straps.provider").install_prompt_receipts(function(value) receipts = value end)
+    contextual.setup({ enabled = true, limits = { max_bytes = 1048576, max_depth = 40, max_items = 10000 },
+      install = {
+        loop = require("straps.loop").install_contextual,
+        questions = require("straps.questions").install_contextual,
+        human = function(adapter)
+          require("straps.contextual_human").install(adapter, { receipts = receipts, run_human = run_human })
+        end,
+        children = function(adapter) require("straps.contextual_children").install(adapter, { receipts = receipts }) end,
+      },
+      discover = require("straps.instructions").discover, run_human = run_human, receipts = receipts, replay = replay,
+      composition_identity = receipts.identity, validate_prompt = receipts.validate })
     if order == "contextual_first" then require("straps-divergent").setup() end
     require("straps-divergent").setup()
     local constructed, session = pcall(callbacks.construct)
@@ -240,7 +250,11 @@ for _, order in ipairs({ "divergent_first", "contextual_first" }) do
     actual_controller.begin_family(child_context)
     local write_allowed, write_reason = actual_registry.gate_tool("write_file", { path = "forbidden", content = "forbidden" }, child_context)
     assert.is_false(write_allowed)
-    assert.equals("capability ceiling denied", write_reason)
+    assert.equals("readonly subagent: write_file is not allowed", write_reason)
+    actual_registry.grant(copied, "cap:edit")
+    local granted_allowed, granted_reason = actual_registry.gate_tool("write_file", { path = "forbidden", content = "forbidden" }, child_context)
+    assert.is_false(granted_allowed)
+    assert.equals("capability ceiling denied", granted_reason)
     assert.same({ fork = true, parent_correspondent = true, readonly = true, parent = session, scope_parent = session }, retained_contract)
     local identity = provider.contextual_composition_identity(copied)
     assert.same({ subagent = true, readonly = true, tools = { "read_file", "fork", "write_file" } }, identity.options)

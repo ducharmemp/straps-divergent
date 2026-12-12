@@ -491,10 +491,10 @@ local function parse_fork_args(args)
 end
 
 local function fork_command(opts)
-  local ui = require("straps.ui")
   local loop = require("straps.loop")
   local registry = require("straps.registry")
-  local source = ui.resolve_session(vim.api.nvim_get_current_buf())
+  local current = vim.api.nvim_get_current_buf()
+  local source = vim.b[current].straps_session and current or nil
   if not source then
     vim.notify("straps-divergent: run :StrapsFork on a straps session buffer", vim.log.levels.ERROR)
     return

@@ -1,7 +1,7 @@
 -- tests/fork_spec.lua — straps-divergent: fn.fork, fn.fork_section, tool.fork,
 -- fn.system_prompt_layer.divergent and :StrapsFork. Run from the repo root:
 --   busted tests/fork_spec.lua
--- straps is located via $STRAPS_DIR, else ../straps next to this checkout.
+-- straps is located via $STRAPS_ROOT, else $STRAPS_DIR, else ../straps next to this checkout.
 -- No network: fn.provider is scripted per case.
 
 local script = debug.getinfo(1, "S").source:sub(2)
@@ -34,6 +34,10 @@ allow_all()
 
 local function text_of(bufnr)
   return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+end
+
+local function without_draft_marker(text)
+  return (text:gsub("\n%%%%%[straps:draft%]%%%%%s*$", ""))
 end
 
 local function wait_idle(bufnr, ms)
@@ -668,6 +672,7 @@ it("tool.fork with allow or readonly gates the fork instead of copying grants", 
     assert(not ok and tostring(err):find(case[2], 1, true), case[2] .. ": " .. tostring(err))
   end
   registry.grant(r, "cap:edit")
+  registry.grant(r, "cap:spawn")
   local ok, err = pcall(drive, function(ctx)
     ctx.bufnr = r
     return registry.call("tool.fork", { task = "x", allow = { "exec" } }, ctx)
@@ -749,8 +754,8 @@ it("a readonly fork denies inherited scoped watch and unwatch replacements", fun
   local ok, err = pcall(function()
     for _, name in ipairs({ "watch_agent", "unwatch_agent" }) do
       local input = { to = tostring(parent) }
-      assert(registry.get("tool." .. name).scope == parent and registry.call("fn.capability", name, input) == "agent_tool",
-        name .. " replacement must resolve from the parent and classify as agent_tool")
+      assert(registry.get("tool." .. name).scope == parent and registry.call("fn.capability", name, input) == "lua",
+        name .. " replacement must resolve from the parent and classify as lua")
       local allowed, reason = registry.call("hook.confirm", name, input, { bufnr = child })
       assert(allowed == false and tostring(reason):find("readonly subagent", 1, true),
         name .. " inherited replacement must be denied by the readonly fork gate")
@@ -927,14 +932,14 @@ it(":StrapsFork! leaves the fork idle, honors upto and :vertical", function()
   local texts = user_texts(parsed)
   assert(#texts == 2 and texts[2] == "edit me first", "upto 3 keeps one exchange; got " .. vim.inspect(texts))
   assert(not text_of(f):find("SECOND-REQUEST", 1, true), "blocks past upto are dropped")
-  assert(text_of(f):match("%%%%%[straps:user%]%%%%\nedit me first%s*$"), "instruction in the trailing user block")
+  assert(without_draft_marker(text_of(f)):match("%%%%%[straps:user%]%%%%\nedit me first%s*$"), "instruction in the trailing user block")
   vim.cmd("close")
 
   before = snapshot_bufs()
   vim.cmd("StrapsFork!")
   f = fork_bufs_since(before)[1]
   assert(f and not loop.running(f), "a bare ! fork is idle")
-  assert(text_of(f):match("%%%%%[straps:user%]%%%%%s*$"), "a bare ! fork ends on an empty user block")
+  assert(without_draft_marker(text_of(f)):match("%%%%%[straps:user%]%%%%%s*$"), "a bare ! fork ends on an empty user block")
   local pos_fork2 = vim.api.nvim_win_get_position(0)
   local pos_src2 = vim.api.nvim_win_get_position(src_win)
   assert(pos_fork2[2] == pos_src2[2] and pos_fork2[1] ~= pos_src2[1], "a plain :StrapsFork opens a horizontal split")
@@ -969,10 +974,15 @@ it(":StrapsFork refuses on a running session, a non-session buffer and bad args"
   local levels = {}
   vim.notify = function(msg, level) notes[#notes + 1] = tostring(msg); levels[#notes] = level end
   local ok, err = pcall(function()
+    local visible = state.new_session()
+    vim.cmd("split")
+    vim.api.nvim_set_current_buf(visible)
+    vim.cmd("wincmd p")
     local before = snapshot_bufs()
     vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
     vim.cmd("StrapsFork -- x")
-    assert(#fork_bufs_since(before) == 0, "no fork from a plain buffer")
+    vim.cmd("only")
+    assert(#fork_bufs_since(before) == 0, "no fork from a plain buffer beside one visible session window")
     assert(notes[#notes]:find("on a straps session buffer", 1, true), notes[#notes])
 
     provider([==[
