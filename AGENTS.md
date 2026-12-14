@@ -6,16 +6,16 @@ This repo is a plugin for straps.nvim. It adds a `fork` tool and a `:StrapsFork`
 
 - Do not vendor straps. Tests locate it through `$STRAPS_ROOT` or `../straps`.
 - Call `require("straps-divergent").setup()` after `require("straps").setup()`. `register()` enforces that order.
-- Keep `README.md` and `doc/straps-divergent.txt` consistent with behavior changes.
+- Behavior changes go in `doc/straps-divergent.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases.
 - Version control is jujutsu (`jj`). Create no commits unless asked.
 
 ## Tests
 
-Each `tests/*_spec.lua` is a self-contained busted spec run by `nlua` inside a headless Neovim. Run one busted process per spec:
+Each `tests/*_spec.lua` is a self-contained busted spec run by `nlua` inside a headless Neovim. Run one busted process per spec in the development shell, which provides `busted` and sets `STRAPS_ROOT` to the flake's Straps input. Give any other `STRAPS_ROOT` as an absolute path. CONTRIBUTING.md lists the known failures.
 
 ```sh
-STRAPS_ROOT=/path/to/straps busted tests/fork_spec.lua
-STRAPS_ROOT=/path/to/straps busted tests/setup_order_spec.lua
+nix develop --no-write-lock-file -c busted tests/fork_spec.lua
+nix develop --no-write-lock-file -c env STRAPS_ROOT=/absolute/path/to/straps busted tests/fork_spec.lua
 ```
 
 `nix flake check` runs every spec against the straps input recorded in `flake.lock`.

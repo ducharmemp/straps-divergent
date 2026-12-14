@@ -1,74 +1,177 @@
-*straps-divergent.txt*	Fork a straps.nvim session into a parallel session
+*straps-divergent.txt*  Fork a Straps session into a new session
 
-Author:  straps-divergent
-License: MIT
-
-==============================================================================
-CONTENTS					*straps-divergent*
-
-	1. Introduction ............... |straps-divergent-introduction|
-	2. Setup ...................... |straps-divergent-setup|
-	3. The fork tool .............. |straps-divergent-tool|
-	4. :StrapsFork ................ |:StrapsFork|
-	5. Registry entries ........... |straps-divergent-registry|
-	6. Tests ...................... |straps-divergent-tests|
+                                                            *straps-divergent*
+Fork a session into a new one that keeps the full transcript, from
+|:StrapsFork| or the agent's `fork` tool. An extension for Straps (|straps|).
+License: MIT.
 
 ==============================================================================
-1. INTRODUCTION					*straps-divergent-introduction*
+CONTENTS                                           *straps-divergent-contents*
 
-A fork is a new straps session whose transcript is a verbatim copy of a
-source session's transcript, cut after a chosen block, with a
-`# You are a fork` section appended to the copied system block and one new
-user instruction at the end. In strict mode, the fork runs in parallel with
-its source. Contextual mode has the restrictions below.
+    1. Introduction ......................... |straps-divergent-introduction|
+    2. Requirements ......................... |straps-divergent-requirements|
+    3. Installation ......................... |straps-divergent-install|
+    4. Quick start .......................... |straps-divergent-quickstart|
+    5. :StrapsFork .......................... |:StrapsFork|
+    6. The fork tool ........................ |straps-divergent-tool|
+    7. Contextual authorization ............. |straps-divergent-contextual|
+    8. Context archives ..................... |straps-divergent-archives|
+    9. Data and cost ........................ |straps-divergent-data|
+   10. Health check ......................... |straps-divergent-health|
+   11. Development .......................... |straps-divergent-tests|
+   12. Registry entries ..................... |straps-divergent-registry|
+
+==============================================================================
+1. INTRODUCTION       *straps-divergent-introduction* *straps-divergent-intro*
+
+A fork is a new Straps session whose transcript is a verbatim copy of a
+source session's transcript, cut after a chosen transcript block. A block is
+one marked section of the transcript: the system prompt, a user message, an
+assistant message, a tool call or a tool result (|straps-session|). The fork
+gets a `# You are a fork` section appended to the copied system prompt block
+and one new user instruction at the end. In the default mode (contextual
+authorization off), the fork runs in parallel with its source. Contextual
+authorization adds restrictions (|straps-divergent-contextual|).
 
 `spawn` (|straps-subagents|) starts a child with an empty context. `fork`
-starts a child that already holds this conversation: the files read, the
-findings, the decisions. Fork when the task needs that context and restating
-it would take more text than the task itself; spawn when a clean context
-serves the task better. Each request the fork makes resends the copied
-transcript as input tokens.
+starts a child that already holds everything the source session holds: the
+files read, the findings, the decisions. Fork when the task needs that
+context and restating it would take more text than the task itself; spawn
+when a clean context serves the task better.
+
+The fork copies the source's provider, model and effort; a Lua caller of
+|fn.fork| can set another provider. Each request the fork makes resends the
+copied transcript as input tokens (|straps-divergent-data|).
 
 ==============================================================================
-2. SETUP					*straps-divergent-setup*
+2. REQUIREMENTS                                *straps-divergent-requirements*
 
->lua
-	require("straps").setup()
-	require("straps-divergent").setup()
+- Neovim 0.11 or newer.
+- Straps, set up before this extension.
+- Straps' own requirements: `curl` and an API key or provider login.
+
+==============================================================================
+3. INSTALLATION            *straps-divergent-setup* *straps-divergent-install*
+
+straps-suite (https://github.com/ducharmemp/straps-suite) includes this
+extension as `extensions.divergent` (|straps-suite-divergent|).
+
+`trynix` is a flake package that starts Neovim with Straps and this
+extension configured: >sh
+    nix run github:ducharmemp/straps-divergent#trynix
 <
-`setup()` must run after straps' own `setup()`; it errors otherwise. The
-plugin's prompt section (`fn.system_prompt_layer.divergent`) registers after
-the straps layers, which keeps the prompt-cache prefix stable. `setup(opts)`
-accepts an optional table with no supported keys and warns for a non-empty table.
-Non-table arguments raise an error. :checkhealth straps-divergent reports setup
-order and fork registration without creating a fork.
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps-divergent',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      main = 'straps-divergent',
+      opts = {},
+    }
+<
+Keep your Straps spec with its `setup()` call; lazy.nvim runs it before
+this extension's setup.
 
-With nixvim, import the flake's module next to the straps module:
->nix
-	imports = [
-	  straps.nixvimModules.default
-	  straps-divergent.nixvimModules.default
-	];
-	plugins.straps.enable = true;
-	plugins.straps-divergent.enable = true;
+vim.pack (requires Neovim 0.12): >lua
+    vim.pack.add({
+      'https://github.com/ducharmemp/straps',
+      'https://github.com/ducharmemp/straps-divergent',
+    })
+    require('straps').setup()
+    require('straps-divergent').setup()
+<
+Any other plugin manager: put the plugin on 'runtimepath' after Straps and
+call: >lua
+    require("straps").setup()
+    require("straps-divergent").setup()
+<
+                         *straps-divergent-config* *straps-divergent-options*
+`setup()` must run after Straps' own `setup()`; it errors otherwise. The
+extension's prompt section (`fn.system_prompt_layer.divergent`) registers
+after the Straps layers, which keeps the prompt-cache prefix stable.
+`setup(opts)` accepts an optional table with no supported keys and warns for
+a non-empty table. Non-table arguments raise an error.
+`:checkhealth straps-divergent` reports setup order and fork registration
+without creating a fork (|straps-divergent-health|).
+
+Nixvim flake inputs: >nix
+    {
+      inputs.straps.url = "github:ducharmemp/straps";
+      inputs.straps-divergent.url = "github:ducharmemp/straps-divergent";
+    }
+<
+Nixvim configuration: >nix
+    {
+      imports = [
+        inputs.straps.nixvimModules.default
+        inputs.straps-divergent.nixvimModules.default
+      ];
+      plugins.straps.enable = true;
+      plugins.straps-divergent.enable = true;
+    }
 <
 The module emits its `setup()` call with `lib.mkAfter`, so it runs after
-straps' `setup()`.
+Straps' `setup()`. The flake also exports `packages.<system>.default` and an
+overlay that adds `vimPlugins.straps-divergent`; it takes Straps as a flake
+input.
 
 ==============================================================================
-3. THE FORK TOOL				*straps-divergent-tool* *tool.fork*
+4. QUICK START                                   *straps-divergent-quickstart*
 
-With contextual authorization enabled, generic human :StrapsFork/fn.fork
-invocations refuse because they lack a trusted exact-call context. An admitted
-agent fork without delegation creates an inactive child requiring human
-:StrapsAdopt before starting. Explicit task delegation refuses because the copied
-prompt has no valid private construction receipt. Copied conversation, permission
-grants, and archive access confer no task authority. Independent readonly/allow
-ceilings and other guards still apply. The execution descriptions below apply to
-strict mode; contextual mode retains copying subject to these restrictions.
+Fork a session by hand:
+1. Go to an idle session buffer, one with no run in progress.
+2. Run |:StrapsFork| and type the instruction at the prompt. The fork opens
+   in a split and starts its run. Neovim reports
+   "straps-divergent: forked into buffer N".
+
+Edit the instruction before the fork runs: run `:StrapsFork!`. The fork
+opens idle. Write or edit its trailing user block, then press <CR>.
+
+Let the agent fork itself:
+1. In a Straps session, run |:StrapsAuto| spawn. The `spawn` grant covers
+   `fork` calls. Without it, normal confirmation applies to each call.
+2. Ask for parallel work that needs the session's context, such as "Fork
+   a subagent to write the migration tests while you finish the schema".
+   The fork runs as the agent's subagent, and the agent collects its final
+   reply with `spawn_wait`.
+
+==============================================================================
+5. :StrapsFork                       *straps-divergent-commands* *:StrapsFork*
+
+:[vertical|tab] StrapsFork[!] [upto] [-- instruction]
+
+Fork the current session by hand. Run it on an idle session buffer; it
+refuses while a run is active (|:StrapsStop| first). It copies the
+transcript up to block `upto` (default: all), appends the instruction as the
+trailing user block, opens the fork in a split (`:vertical` for a vsplit,
+`:tab` for a tabpage, `:botright` and the other placement modifiers as for
+|:Straps|) and starts its run. Without `!` and without `-- instruction`, it
+prompts for one. With `!`, the fork opens idle with the instruction (if any)
+in place, so you can edit it before pressing <CR>. On success the command
+notifies "straps-divergent: forked into buffer N".
+
+A command fork is a peer: it has no parent, nothing notifies the source when
+it ends, |:StrapsStop| on the source leaves it running, `ask_user` stays
+available, it keeps the source's turn cap, and |:StrapsAgents| lists it
+without a parent. Its `# You are a fork` section says the user forked the
+session and remains the correspondent. Grants, tool filter, scoped entries
+and model settings are copied as for the tool (|straps-divergent-tool|).
+
+==============================================================================
+6. THE FORK TOOL                           *straps-divergent-tool* *tool.fork*
+                                                      *straps-divergent-tools*
+
+The descriptions below apply with contextual authorization off. Under it,
+see |straps-divergent-contextual| first.
 
 fork{ task, upto?, show?, max_turns?, timeout_ms?, model?, effort?,
       readonly?, allow?, delegation? }
+
+Parameters: `task` (required), `upto` (a block number as
+`transcript_excise` lists them, 2 or more), `show`, `max_turns` (default
+24), `timeout_ms` (default 600000), `model`, `effort`, `readonly`, `allow`,
+`delegation` (contextual task subset; explicit fork delegation currently
+refuses).
 
 The agent calls it from a running session. The tool:
 
@@ -86,108 +189,139 @@ The agent calls it from a running session. The tool:
    a batch before running any, so without `upto` that run is the fork call
    and the calls after it in the same turn. With `upto`, the fork call is
    claimed only when every block past the cut is a tool block of that same
-   batch; a cut inside an earlier turn claims nothing. An unpaired call
-   with conversation after it is left alone, as |:StrapsResume|'s repair
-   leaves it.
+   batch; otherwise every unpaired call in the copy gets a "not run in this
+   fork" result, and a cut inside an earlier turn claims nothing. An
+   unpaired call with conversation after it is left alone, as
+   |:StrapsResume|'s repair leaves it.
 4. Appends `task` as the fork's instruction and starts the run.
 
 The fork is a subagent of the source: `spawn_wait{ buffers = { N } }`
 collects its final reply, the completion notice
 (|hook.on_run_end.notify_parent|) arrives when it ends, |:StrapsStop| on the
 source stops it, and it counts against `config.max_spawn_depth` (the tool
-stays listed at the limit and refuses there). Without `readonly` or
-`allow`, it copies the source's permission grants wholesale, including a
-gated parent's ceiling and any |:StrapsAuto| grants (`spawn` passes only its
-`allow` list on). With `readonly = true` or `allow = { ... }`, the fork gets
-only those grants, with `spawn`'s meaning: granted categories and tool names
-run without a prompt and read-only calls pass. Restricted forks may watch any
-session, including automatic wake, and remove only their own watch subscriptions
-without a grant. `send_message{to="parent"}` also passes without a grant. Every
-other call is denied.
-`readonly` and `allow` are mutually exclusive, and a gated source can grant
-only a subset of its own grants. The fork also copies the source's tool
-filter, provider, model and effort; `model` and `effort` override the
-inherited values. The model is read from and written to the provider's own
-buffer variable (`straps_model`, `straps_openai_model`,
-`straps_llamacpp_model`). Its registry scope chains under the source, so the
-source's session-scoped entries resolve. It loses `ask_user`, as every
-subagent does.
+stays listed at the limit and refuses there).
 
-Straps context management is opt-in and disabled by default. Forks without
-`[straps-context:<id>]` receipts keep the existing behavior without requiring
-an archive API. For copied receipts, child and peer forks call core's
-`require("straps.context_archive").inherit(source, child, upto)`. Core transfers
-trusted access only for authorized receipts through the copied block cutoff,
-including summary descendants. Pasted IDs grant no access. Restricted forks
-retain archive authorization and read-tool permission checks. Core persists
-inherited grants so recovery survives closing the source buffer and reopening
-the fork.
+Grants:
+- Without `readonly` or `allow`, the fork copies the source's permission
+  grants wholesale, including a gated parent's ceiling and any
+  |:StrapsAuto| grants (`spawn` passes only its `allow` list on).
+- With `readonly = true` or `allow = { ... }`, the fork gets only those
+  grants, with `spawn`'s meaning: granted categories and tool names run
+  without a prompt and read-only calls pass.
+- Restricted forks may watch any session, including automatic wake, and
+  remove only their own watch subscriptions without a grant.
+  `send_message{to="parent"}` also passes without a grant. Every other call
+  is denied.
+- `readonly` and `allow` are mutually exclusive, and a gated source can
+  grant only a subset of its own grants.
 
-Missing archive API support or rejected inheritance refuses a receipt-bearing
-fork before it starts. Inheritance failure removes the new fork buffer and
-transcript. Cleanup failures appear in the error.
+Inherited settings: the fork copies the source's tool filter, provider,
+model and effort; `model` and `effort` override the inherited values. The
+model is read from and written to the provider's own buffer variable
+(`straps_model`, `straps_openai_model`, `straps_llamacpp_model`). Its
+registry scope chains under the source, so the source's session-scoped
+entries resolve. It loses `ask_user`, as every subagent does.
 
 `tool.fork` carries `capability = "spawn"`, so the `spawn` grant
 (|straps-auto|) covers it.
 
 ==============================================================================
-4. :StrapsFork					*:StrapsFork*
+7. CONTEXTUAL AUTHORIZATION                      *straps-divergent-contextual*
 
-:[vertical|tab] StrapsFork[!] [upto] [-- instruction]
+Contextual authorization is an experimental Straps mode
+(|straps-contextual-authorization|). With it enabled:
 
-Fork the current session by hand. Run it on an idle session buffer; it
-refuses while a run is active (|:StrapsStop| first). It copies the
-transcript up to block `upto` (default: all), appends the instruction as the
-trailing user block, opens the fork in a split (`:vertical` for a vsplit,
-`:tab` for a tabpage, `:botright` and the other placement modifiers as for
-|:Straps|) and starts its run. Without `!` and without `-- instruction`, it
-prompts for one. With `!`, the fork opens idle with the instruction (if any)
-in place, so you can edit it before pressing <CR>. On success the command
-notifies "straps-divergent: forked into buffer N".
+- Generic human `:StrapsFork` and `fn.fork` invocations refuse because they
+  lack a trusted exact-call context.
+- An admitted agent `fork` without delegation copies the session into an
+  inactive child; a human must adopt its task with |:StrapsAdopt| before
+  starting it.
+- Explicit fork task delegation is rejected because the copied prompt has
+  no valid private construction receipt.
+- The copied transcript, permission grants and archive access confer no task
+  authority. Independent readonly/allow ceilings and other guards still
+  apply.
 
-A command fork is a peer: it has no parent, nothing notifies the source when
-it ends, |:StrapsStop| on the source leaves it running, `ask_user` stays
-available, it keeps the source's turn cap, and the agents buffer lists it
-without a parent. Its `# You are a fork` section says the user forked the
-session and remains the correspondent. Grants, tool filter, scoped entries
-and model settings are copied as for the tool.
+Contextual mode keeps the copy semantics subject to these restrictions.
 
 ==============================================================================
-5. REGISTRY ENTRIES				*straps-divergent-registry*
+8. CONTEXT ARCHIVES                                *straps-divergent-archives*
 
-All four are registered with `define_default`, so a redefinition survives a
-second `setup()`.
+Straps context management is opt-in and disabled by default. Forks without
+`[straps-context:<id>]` receipts keep the existing behavior without requiring
+an archive API.
 
-						*fn.fork*
+For copied receipts, child and peer forks call core's
+`require("straps.context_archive").inherit(source, child, upto)`. Core
+transfers trusted access only for authorized receipts through the copied
+block cutoff, including summary descendants. Pasting a receipt ID grants no
+access. Restricted forks keep archive authorization and read-tool
+permission checks. Core persists inherited grants, so recovery survives
+closing the source buffer and reopening the fork.
+
+A receipt-bearing fork requires the compatible core archive API. Missing
+support or rejected inheritance refuses the fork with an error before it
+starts. An inheritance failure removes the new fork buffer and transcript;
+cleanup failures appear in the error.
+
+==============================================================================
+9. DATA AND COST            *straps-divergent-data* *straps-divergent-privacy*
+
+straps-divergent makes no network requests of its own. Straps sends this
+extension's tool definition, tool results and prompt text to your session's
+provider with the rest of the session; the extension sends nothing else.
+Each request a fork makes resends the whole copied transcript to the fork's
+provider. That provider is the source session's, unless a Lua caller of
+|fn.fork| sets `opts.provider`; then the whole copied transcript goes to that
+provider. The agent's `fork` call can pick another model of that provider,
+which changes the price per token. Usage charges may apply; the copied
+transcript counts as input tokens on every request.
+
+==============================================================================
+10. HEALTH CHECK                                     *straps-divergent-health*
+
+`:checkhealth straps-divergent` reports, without creating a fork:
+- an error when Straps is not on 'runtimepath';
+- an error when Straps' `setup()` has not run (`fn.system_prompt` is not
+  registered);
+- a warning when `tool.fork` is not registered, which means this extension's
+  `setup()` has not run.
+
+==============================================================================
+11. DEVELOPMENT                                       *straps-divergent-tests*
+
+CONTRIBUTING.md in the repository holds the test commands.
+
+==============================================================================
+12. REGISTRY ENTRIES                               *straps-divergent-registry*
+
+A registry entry is a named Straps definition (a tool, fn or hook) that you
+or the agent can redefine at runtime, for example with `:StrapsEdit`.
+
+`fn.fork`, `fn.fork_section`, `fn.system_prompt_layer.divergent` and
+`tool.fork` (|straps-divergent-tool|) are registered with `define_default`,
+so a redefinition survives a second `setup()`.
+
+                                                                     *fn.fork*
 fn.fork(source, opts) -> bufnr
-		The copy mechanism. `opts`: `task`, `upto`, `relation`
-		("child" | "peer"), `start` (false leaves the fork idle),
-		`split` (a split command; the fork opens with it), `focus`
-		(false restores the previous window), `max_turns` (a child
-		defaults to 24, a peer inherits the source's cap),
-		`timeout_ms`, `provider`, `model`, `effort`, `readonly`,
-		`allow` (either one replaces the copied grants with that
-		grant set and a gated confirm; the caller validates them).
+		The copy mechanism both the tool and the command call.
+		`opts`: `task`, `upto`, `relation` ("child" | "peer"),
+		`start` (false leaves the fork idle), `split` (a split
+		command; the fork opens with it), `focus` (false restores
+		the previous window), `max_turns` (a child defaults to 24,
+		a peer inherits the source's cap), `timeout_ms`,
+		`provider`, `model`, `effort`, `readonly`, `allow` (either
+		one replaces the copied grants with that grant set and a
+		gated confirm; the caller validates them).
 
-						*fn.fork_section*
+                                                             *fn.fork_section*
 fn.fork_section(source, child, upto, { relation, depth }) -> string
 		The `# You are a fork` text. Redefine it to change the
 		wording. Lines that read as transcript markers are escaped
 		on insertion.
 
-						*fn.system_prompt_layer.divergent*
+                                            *fn.system_prompt_layer.divergent*
 fn.system_prompt_layer.divergent()
 		The `# Forking` section of the system prompt.
-
-==============================================================================
-6. TESTS					*straps-divergent-tests*
-
->sh
-	STRAPS_ROOT=/path/to/straps busted tests/fork_spec.lua
-	STRAPS_ROOT=/path/to/straps busted tests/setup_order_spec.lua
-<
-Without `STRAPS_ROOT` the specs look for a straps checkout at `../straps`.
-Run one busted process per spec. `nix flake check` runs every spec against
-the straps input recorded in `flake.lock`.
 
 vim:tw=78:ts=8:noet:ft=help:norl:
