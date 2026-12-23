@@ -1,24 +1,7 @@
 local M = {}
-local contextual_originals = {}
-
-function M.install_contextual(consumer)
-  local registry = require("straps.registry")
-  assert(registry.trusted_setup_allowed(), "divergent attestation requires trusted setup")
-  assert(type(consumer) == "function", "divergent attestation consumer required")
-  consumer(function()
-    local result = {}
-    for name, original in pairs(contextual_originals) do
-      local entry = registry.get(name)
-      if not entry or entry.identity ~= original.identity or entry.source ~= original.source then return nil end
-      result[name] = { identity = entry.identity, source = entry.source, scope = entry.scope }
-    end
-    if not result["tool.fork"] or not result["fn.system_prompt_layer.divergent"] then return nil end
-    return result
-  end)
-end
 
 local FORK_SRC = [==[
-local function fork(source, opts, transaction)
+local function fork(source, opts)
   opts = opts or {}
   local registry = require("straps.registry")
   local state = require("straps.state")
@@ -91,20 +74,7 @@ local function fork(source, opts, transaction)
   pcall(function() depth = tonumber(vim.b[source].straps_spawn_depth) or 0 end)
   local child_depth = relation == "child" and (depth + 1) or depth
 
-  local gated = opts.readonly or type(opts.allow) == "table"
-  local may_spawn = not gated
-  for _, grant in ipairs(type(opts.allow) == "table" and opts.allow or {}) do
-    if grant == "spawn" then may_spawn = true end
-  end
-  local filter = vim.b[source].straps_tool_filter
-  local prompt_options = {
-    subagent = relation == "child" or nil,
-    can_spawn = (child_depth < (registry.try_call("fn.spawn_depth_limit") or 1) and may_spawn) or nil,
-    readonly = (opts.readonly or (type(opts.allow) == "table" and #opts.allow == 0)) and true or nil,
-    tools = type(filter) == "table" and #filter > 0 and filter or nil,
-  }
-  local child = transaction and transaction.construct(prompt_options,
-    { source = source, upto = upto, relation = relation, depth = child_depth }) or state.new_session()
+  local child = state.new_session()
   registry.ensure_scope(child, source)
   local context_management = vim.b[source].straps_context_management
   if type(context_management) == "table" then
@@ -279,15 +249,12 @@ local function fork(source, opts, transaction)
       pcall(vim.api.nvim_set_current_win, prev)
     end
   end
-  if transaction then transaction.attach(child) end
-  if start and (not transaction or transaction.start) then
+  if start then
     loop.start(child)
   end
   return child
 end
-return function(source, opts)
-  return require("straps.contextual_children").fork(source, opts or {}, fork)
-end
+return fork
 ]==]
 
 M.GATED_CONFIRM_SRC = [==[
@@ -414,10 +381,9 @@ return function(input, ctx)
     return "fork: refused — subagent depth limit (" .. max_depth
       .. ") reached; do this work yourself"
   end
-  local child, status = registry.call("fn.fork", ctx.bufnr, {
+  local child = registry.call("fn.fork", ctx.bufnr, {
     relation = "child",
     task = task,
-    delegation = input.delegation,
     upto = input.upto,
     max_turns = input.max_turns,
     timeout_ms = input.timeout_ms,
@@ -430,10 +396,6 @@ return function(input, ctx)
   })
   local name = vim.api.nvim_buf_get_name(child)
   local where = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or ("buffer " .. child)
-  if status == "adoption_required" then
-    return ("fork created inactive — buffer %d, transcript: %s\n"
-      .. "copied conversation grants no task authority; explicit human adoption is required before start"):format(child, where)
-  end
   return ("fork started — buffer %d, transcript: %s\n"
     .. "it holds a copy of this conversation plus your task; collect its answer with"
     .. " spawn_wait{ buffers = { %d } }"):format(child, where, child)
@@ -454,10 +416,7 @@ return function()
   it earlier); tool calls after that point in this session run only here.
   fork stays listed at the subagent depth limit and refuses there.
 - The user can fork a session by hand with :StrapsFork; such a fork is a peer
-  and sends you no notice.
-- In contextual mode, generic human fork invocation is unavailable. An admitted
-  agent fork creates an inactive copy requiring explicit human adoption before
-  start; explicit task delegation refuses without a trusted prompt receipt.]]
+  and sends you no notice.]]
 end
 ]==]
 
@@ -542,15 +501,7 @@ function M.register()
   if registry.get("fn.system_prompt") == nil then
     error("straps-divergent: call require(\"straps\").setup() before require(\"straps-divergent\").setup()", 0)
   end
-  local function define(spec)
-    local absent = registry.get(spec.name) == nil
-    local entry = registry.define_default(spec)
-    if absent and (spec.name == "tool.fork" or spec.name == "fn.fork" or spec.name == "fn.fork_section"
-        or spec.name == "fn.system_prompt_layer.divergent") then
-      contextual_originals[spec.name] = { identity = entry.identity, source = entry.source }
-    end
-    return entry
-  end
+  local define = registry.define_default
 
   define({
     name = "fn.fork",
@@ -566,10 +517,7 @@ function M.register()
       .. " plus its tool filter and provider/model/effort (opts.provider/model/effort override),"
       .. " and chains the fork's registry scope under the source. opts.start = false"
       .. " leaves the fork idle; opts.split opens it with that split command (focus ="
-      .. " false restores the previous window); max_turns, timeout_ms as for spawn."
-      .. " Contextual mode refuses generic human invocation. Exact agent calls create"
-      .. " an inactive copied session requiring human adoption before start; explicit"
-      .. " delegation refuses because copied prompts have no trusted receipt.",
+      .. " false restores the previous window); max_turns, timeout_ms as for spawn.",
     source = FORK_SRC,
   })
 
@@ -613,15 +561,11 @@ function M.register()
       .. " send_message{to=\"parent\"}, every other write is denied without a prompt"
       .. " (equivalent to allow={}); allow (optional array): grant only these permission"
       .. " categories or tool names in addition to those exceptions; readonly and allow are"
-      .. " mutually exclusive, and a gated session can grant only a subset of its own grants."
-      .. " In contextual mode, an admitted agent fork creates an inactive copy requiring"
-      .. " explicit human adoption before start. Explicit task delegation refuses for"
-      .. " copied prompts without a trusted receipt.",
+      .. " mutually exclusive, and a gated session can grant only a subset of its own grants.",
     input_schema = {
       type = "object",
       properties = {
         task = { type = "string", description = "The fork's instruction; it may refer to anything in this conversation." },
-        delegation = require("straps.contextual_children").delegation_schema(),
         upto = { type = "integer", minimum = 2, description = "Copy blocks 1..upto only (block numbers as transcript_excise lists them; 2 or more); default: the whole transcript." },
         show = { type = "boolean", description = "Open the fork's transcript buffer in a split." },
         max_turns = { type = "integer", description = "Fork turn budget (default 24)." },
@@ -647,13 +591,6 @@ function M.register()
       .. " fork's transcript is cut, and that :StrapsFork makes a peer.",
     source = PROMPT_LAYER_SRC,
   })
-
-  if registry.trusted_setup_allowed() then
-    local provider = require("straps.provider")
-    if type(provider.install_divergent) == "function" then provider.install_divergent() end
-    local contextual = require("straps.contextual")
-    if type(contextual.install_divergent) == "function" then contextual.install_divergent() end
-  end
 
   vim.api.nvim_create_user_command("StrapsFork", fork_command, {
     nargs = "*",

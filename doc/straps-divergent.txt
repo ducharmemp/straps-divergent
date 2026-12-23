@@ -14,12 +14,11 @@ CONTENTS                                           *straps-divergent-contents*
     4. Quick start .......................... |straps-divergent-quickstart|
     5. :StrapsFork .......................... |:StrapsFork|
     6. The fork tool ........................ |straps-divergent-tool|
-    7. Contextual authorization ............. |straps-divergent-contextual|
-    8. Context archives ..................... |straps-divergent-archives|
-    9. Data and cost ........................ |straps-divergent-data|
-   10. Health check ......................... |straps-divergent-health|
-   11. Development .......................... |straps-divergent-tests|
-   12. Registry entries ..................... |straps-divergent-registry|
+    7. Context archives ..................... |straps-divergent-archives|
+    8. Data and cost ........................ |straps-divergent-data|
+    9. Health check ......................... |straps-divergent-health|
+   10. Development .......................... |straps-divergent-tests|
+   11. Registry entries ..................... |straps-divergent-registry|
 
 ==============================================================================
 1. INTRODUCTION       *straps-divergent-introduction* *straps-divergent-intro*
@@ -29,9 +28,8 @@ source session's transcript, cut after a chosen transcript block. A block is
 one marked section of the transcript: the system prompt, a user message, an
 assistant message, a tool call or a tool result (|straps-session|). The fork
 gets a `# You are a fork` section appended to the copied system prompt block
-and one new user instruction at the end. In the default mode (contextual
-authorization off), the fork runs in parallel with its source. Contextual
-authorization adds restrictions (|straps-divergent-contextual|).
+and one new user instruction at the end. The fork runs in parallel with its
+source.
 
 `spawn` (|straps-subagents|) starts a child with an empty context. `fork`
 starts a child that already holds everything the source session holds: the
@@ -161,17 +159,12 @@ and model settings are copied as for the tool (|straps-divergent-tool|).
 6. THE FORK TOOL                           *straps-divergent-tool* *tool.fork*
                                                       *straps-divergent-tools*
 
-The descriptions below apply with contextual authorization off. Under it,
-see |straps-divergent-contextual| first.
-
 fork{ task, upto?, show?, max_turns?, timeout_ms?, model?, effort?,
-      readonly?, allow?, delegation? }
+      readonly?, allow? }
 
 Parameters: `task` (required), `upto` (a block number as
 `transcript_excise` lists them, 2 or more), `show`, `max_turns` (default
-24), `timeout_ms` (default 600000), `model`, `effort`, `readonly`, `allow`,
-`delegation` (contextual task subset; explicit fork delegation currently
-refuses).
+24), `timeout_ms` (default 600000), `model`, `effort`, `readonly`, `allow`.
 
 The agent calls it from a running session. The tool:
 
@@ -226,26 +219,7 @@ entries resolve. It loses `ask_user`, as every subagent does.
 (|straps-auto|) covers it.
 
 ==============================================================================
-7. CONTEXTUAL AUTHORIZATION                      *straps-divergent-contextual*
-
-Contextual authorization is an experimental Straps mode
-(|straps-contextual-authorization|). With it enabled:
-
-- Generic human `:StrapsFork` and `fn.fork` invocations refuse because they
-  lack a trusted exact-call context.
-- An admitted agent `fork` without delegation copies the session into an
-  inactive child; a human must adopt its task with |:StrapsAdopt| before
-  starting it.
-- Explicit fork task delegation is rejected because the copied prompt has
-  no valid private construction receipt.
-- The copied transcript, permission grants and archive access confer no task
-  authority. Independent readonly/allow ceilings and other guards still
-  apply.
-
-Contextual mode keeps the copy semantics subject to these restrictions.
-
-==============================================================================
-8. CONTEXT ARCHIVES                                *straps-divergent-archives*
+7. CONTEXT ARCHIVES                                *straps-divergent-archives*
 
 Straps context management is opt-in and disabled by default. Forks without
 `[straps-context:<id>]` receipts keep the existing behavior without requiring
@@ -265,7 +239,7 @@ starts. An inheritance failure removes the new fork buffer and transcript;
 cleanup failures appear in the error.
 
 ==============================================================================
-9. DATA AND COST            *straps-divergent-data* *straps-divergent-privacy*
+8. DATA AND COST            *straps-divergent-data* *straps-divergent-privacy*
 
 straps-divergent makes no network requests of its own. Straps sends this
 extension's tool definition, tool results and prompt text to your session's
@@ -278,7 +252,7 @@ which changes the price per token. Usage charges may apply; the copied
 transcript counts as input tokens on every request.
 
 ==============================================================================
-10. HEALTH CHECK                                     *straps-divergent-health*
+9. HEALTH CHECK                                      *straps-divergent-health*
 
 `:checkhealth straps-divergent` reports, without creating a fork:
 - an error when Straps is not on 'runtimepath';
@@ -288,12 +262,12 @@ transcript counts as input tokens on every request.
   `setup()` has not run.
 
 ==============================================================================
-11. DEVELOPMENT                                       *straps-divergent-tests*
+10. DEVELOPMENT                                       *straps-divergent-tests*
 
 CONTRIBUTING.md in the repository holds the test commands.
 
 ==============================================================================
-12. REGISTRY ENTRIES                               *straps-divergent-registry*
+11. REGISTRY ENTRIES                               *straps-divergent-registry*
 
 A registry entry is a named Straps definition (a tool, fn or hook) that you
 or the agent can redefine at runtime, for example with `:StrapsEdit`.

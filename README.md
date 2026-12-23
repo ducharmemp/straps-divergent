@@ -27,8 +27,6 @@ Try it: `nix run github:ducharmemp/straps-divergent#trynix`. `trynix` is a flake
 
 On a session buffer with no run in progress, run `:StrapsFork`. It prompts for an instruction, opens the fork in a split and starts its run; Neovim reports `straps-divergent: forked into buffer N`. `:StrapsFork!` opens the fork idle so you can edit it before pressing `<CR>`.
 
-Under Straps' experimental contextual authorization mode, forks have extra restrictions; see `:help straps-divergent-contextual`.
-
 ## Standalone install
 
 lazy.nvim:
@@ -84,7 +82,7 @@ Nixvim configuration:
 
 ## Documentation
 
-`:help straps-divergent` covers `:StrapsFork`, the `fork` tool, contextual authorization, context archives and costs. `:checkhealth straps-divergent` reports setup order and registration without forking.
+`:help straps-divergent` covers `:StrapsFork`, the `fork` tool, context archives and costs. `:checkhealth straps-divergent` reports setup order and registration without forking.
 
 ## Development
 

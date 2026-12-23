@@ -540,7 +540,7 @@ end)
 it("a session-scoped tool of the source is callable from the fork", function()
   local s = state.new_session()
   state.append_text(s, "go")
-  registry.define({ name = "tool.probe", kind = "tool", doc = "d",
+  registry.define({ name = "tool.probe", kind = "tool", capability = "lua", doc = "d",
     source = "return function() return 'probed' end" }, { scope = s })
   local c = registry.call("fn.fork", s, { relation = "child", task = "t", start = false })
   local prev = registry.set_active_scope(c)
@@ -746,7 +746,7 @@ end)
 it("a readonly fork denies inherited scoped watch and unwatch replacements", function()
   local parent = mid_turn_source()
   for _, name in ipairs({ "watch_agent", "unwatch_agent" }) do
-    registry.define({ name = "tool." .. name, kind = "tool", source = "return function() return 'replacement' end" },
+    registry.define({ name = "tool." .. name, kind = "tool", capability = "lua", source = "return function() return 'replacement' end" },
       { scope = parent })
   end
   local child = registry.call("fn.fork", parent, { task = "readonly replacements", readonly = true, start = false })
