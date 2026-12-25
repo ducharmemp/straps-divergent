@@ -29,11 +29,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798219588,
-        "narHash": "sha256-strhIw0S3/tJgYZ6I2cUj/zuW9fzcdWf5XhFdb9mg9E=",
+        "lastModified": 1798223997,
+        "narHash": "sha256-gWzP8l39nL0tjygGZEivBcymE/sHXKXr1riIGylVErg=",
         "owner": "ducharmemp",
         "repo": "straps",
-        "rev": "fba6f6a75e6eae9afa3d0ce17d28f42f8ea39251",
+        "rev": "0704ecb53698debee302fe6fe0e3710ce46d6432",
         "type": "github"
       },
       "original": {
