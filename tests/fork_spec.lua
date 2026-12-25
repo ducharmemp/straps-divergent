@@ -549,6 +549,74 @@ it("a session-scoped tool of the source is callable from the fork", function()
   assert(ok and out == "probed", "scoped tool should resolve through the chain: " .. tostring(out))
 end)
 
+local function edited_file_source(answer_all)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local path = dir .. "/shared.txt"
+  vim.fn.writefile({ "original" }, path)
+  local s = mid_turn_source()
+  if answer_all then state.append(s, "tool_result", { id = "t_b", is_error = false }, "no matches") end
+  drive(function() return registry.call("tool.read_file", { path = path }, { bufnr = s }) end)
+  return s, path
+end
+
+local function write_as(session, path, content)
+  return drive(function()
+    local ok, err = pcall(registry.call, "tool.write_file", { path = path, content = content }, { bufnr = session })
+    return { ok = ok, err = tostring(err) }
+  end)
+end
+
+it("a whole-transcript fork may edit what the source saw and is refused after a later write", function()
+  local s, path = edited_file_source(true)
+  assert(write_as(s, path, "before the fork\n").ok, "the source writes the file it read")
+  local first = registry.call("fn.fork", s, { task = "go", start = false })
+  local second = registry.call("fn.fork", s, { task = "go", start = false })
+  local own = write_as(first, path, "fork\n")
+  assert(own.ok, "the source's write before the fork does not refuse the fork: " .. own.err)
+  local stale = write_as(second, path, "stale\n")
+  assert(not stale.ok, "a write after the fork refuses the stale fork")
+  assert(stale.err:find("modified by another agent (session " .. first, 1, true), stale.err)
+  assert(vim.deep_equal(vim.fn.readfile(path), { "fork" }), "the refused write left the file unchanged")
+end)
+
+it("a fork cut with upto must read a file the source wrote before it writes", function()
+  local s, path = edited_file_source()
+  local untouched = registry.call("fn.fork", s, { task = "go", upto = 3, start = false })
+  assert(write_as(untouched, path, "cut fork\n").ok, "no other session wrote the file, so the cut fork may write")
+  s, path = edited_file_source()
+  assert(write_as(s, path, "source\n").ok, "the source writes the file it read")
+  local cut = registry.call("fn.fork", s, { task = "go", upto = 3, start = false })
+  local stale = write_as(cut, path, "stale\n")
+  assert(not stale.ok, "the source's write refuses the cut fork")
+  assert(stale.err:find("modified by another agent (session " .. s, 1, true), stale.err)
+  drive(function() return registry.call("tool.read_file", { path = path }, { bufnr = cut }) end)
+  local reread = write_as(cut, path, "after reading\n")
+  assert(reread.ok, "reading the file allows the write: " .. reread.err)
+  assert(vim.deep_equal(vim.fn.readfile(path), { "after reading" }), "the write after the read reached the file")
+end)
+
+it("a fork with an unanswered read must read the file before it writes", function()
+  for _, relation in ipairs({ "child", "peer" }) do
+    local s, path = edited_file_source(true)
+    state.append(s, "tool_use", { id = "t_read", name = "read_file" }, vim.json.encode({ path = path }))
+    assert(write_as(state.new_session(), path, "unseen\n").ok, "another session writes the file")
+    drive(function() return registry.call("tool.read_file", { path = path }, { bufnr = s }) end)
+    local fork = registry.call("fn.fork", s, { task = "go", relation = relation, start = false })
+    assert(text_of(fork):find("not run in this fork", 1, true), "the fork's transcript lacks the read's result")
+    local stale = write_as(fork, path, "stale\n")
+    assert(not stale.ok, "the read the fork did not see allowed a write by the " .. relation)
+    assert(vim.deep_equal(vim.fn.readfile(path), { "unseen" }), "the refused write left the file unchanged")
+    drive(function() return registry.call("tool.read_file", { path = path }, { bufnr = fork }) end)
+    assert(write_as(fork, path, "after reading\n").ok, "reading the file allows the write")
+  end
+end)
+
+it("a fork of a source that saw no files has no seen record", function()
+  local fork = registry.call("fn.fork", mid_turn_source(), { task = "go", start = false })
+  assert(vim.b[fork].straps_seen_ticks == nil, "no record without a source record")
+end)
+
 it("a gated source's confirm reaches the fork: writes are denied without a prompt", function()
   local parent = state.new_session()
   state.append_text(parent, "go")

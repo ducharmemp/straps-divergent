@@ -3,6 +3,8 @@
                                                             *straps-divergent*
 Fork a session into a new one that keeps the full transcript, from
 |:StrapsFork| or the agent's `fork` tool. An extension for Straps (|straps|).
+With Messenger session sync enabled, the phone receives the fork's new task
+when the fork starts. Straps omits the copied transcript from that message.
 License: MIT.
 
 ==============================================================================
@@ -152,8 +154,9 @@ A command fork is a peer: it has no parent, nothing notifies the source when
 it ends, |:StrapsStop| on the source leaves it running, `ask_user` stays
 available, it keeps the source's turn cap, and |:StrapsAgents| lists it
 without a parent. Its `# You are a fork` section says the user forked the
-session and remains the correspondent. Grants, tool filter, scoped entries
-and model settings are copied as for the tool (|straps-divergent-tool|).
+session and remains the correspondent. Grants, tool filter, scoped entries,
+model settings and the record of files seen are copied as for the tool
+(|straps-divergent-tool|).
 
 ==============================================================================
 6. THE FORK TOOL                           *straps-divergent-tool* *tool.fork*
@@ -214,6 +217,15 @@ model is read from and written to the provider's own buffer variable
 (`straps_model`, `straps_openai_model`, `straps_llamacpp_model`). Its
 registry scope chains under the source, so the source's session-scoped
 entries resolve. It loses `ask_user`, as every subagent does.
+
+Files the source has read or written: Straps refuses an edit when another
+session wrote the file after this session last saw it (|fn.check_writer|). A
+fork of the whole transcript starts with the source's record of what it saw,
+so the fork is refused only for writes made after the fork. A fork cut with
+`upto` may lack the source's later reads. A fork made in the same turn as
+other calls lacks the results that had not arrived. When another session, the
+source included, made the latest change to one of those files, either fork
+must read the file before its first edit to it.
 
 `tool.fork` carries `capability = "spawn"`, so the `spawn` grant
 (|straps-auto|) covers it.

@@ -128,11 +128,19 @@ local function fork(source, opts)
     end
   end
   local first_orphan
+  local incomplete = upto < #blocks
   for i, b in ipairs(cblocks) do
     if b.kind == "tool_use" and b.attrs and b.attrs.id and not paired[b.attrs.id] then
-      first_orphan = i
-      break
+      first_orphan = first_orphan or i
+      incomplete = incomplete or b.attrs.name ~= "fork"
     end
+  end
+  local seen_ticks = vim.b[source].straps_seen_ticks
+  if type(seen_ticks) == "table" and next(seen_ticks) ~= nil then
+    if incomplete then
+      for file in pairs(seen_ticks) do seen_ticks[file] = -1 end
+    end
+    vim.b[child].straps_seen_ticks = seen_ticks
   end
   local trailing = first_orphan ~= nil
   for i = first_orphan or (#cblocks + 1), #cblocks do
@@ -250,7 +258,7 @@ local function fork(source, opts)
     end
   end
   if start then
-    loop.start(child)
+    loop.start(child, { submitted = task, source = relation == "child" and "agent" or "user" })
   end
   return child
 end
@@ -515,7 +523,11 @@ function M.register()
       .. " spawn_wait; 'peer' leaves the fork independent. Copies the source's grants"
       .. " unless opts.readonly or opts.allow (a validated grant list) gates the fork,"
       .. " plus its tool filter and provider/model/effort (opts.provider/model/effort override),"
-      .. " and chains the fork's registry scope under the source. opts.start = false"
+      .. " and chains the fork's registry scope under the source. A copy of the whole"
+      .. " transcript also copies the source's straps_seen_ticks; with an earlier upto,"
+      .. " or an unanswered call other than fork, each entry gets tick -1, which matches no changedtick, so fn.check_writer"
+      .. " refuses to write over another session's write until the fork reads the file."
+      .. " opts.start = false"
       .. " leaves the fork idle; opts.split opens it with that split command (focus ="
       .. " false restores the previous window); max_turns, timeout_ms as for spawn.",
     source = FORK_SRC,
