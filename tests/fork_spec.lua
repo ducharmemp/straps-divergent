@@ -1,5 +1,6 @@
 -- tests/fork_spec.lua — straps-divergent: fn.fork, fn.fork_section, tool.fork,
--- fn.system_prompt_layer.divergent and :StrapsFork. Run from the repo root:
+-- fn.system_prompt_layer.divergent, hook.after_tool.divergent, hook.on_run_start.divergent
+-- and :StrapsFork. Run from the repo root:
 --   busted tests/fork_spec.lua
 -- straps is located via $STRAPS_ROOT, else $STRAPS_DIR, else ../straps next to this checkout.
 -- No network: fn.provider is scripted per case.
@@ -305,7 +306,8 @@ end)
 end
 
 it("setup registers the entries and the command", function()
-  for _, name in ipairs({ "fn.fork", "fn.fork_section", "tool.fork", "fn.system_prompt_layer.divergent" }) do
+  for _, name in ipairs({ "fn.fork", "fn.fork_section", "tool.fork", "fn.system_prompt_layer.divergent",
+    "hook.after_tool.divergent", "hook.on_run_start.divergent" }) do
     assert(registry.get(name), name .. " should be registered")
   end
   assert(registry.get("tool.fork").capability == "spawn", "tool.fork should carry capability = spawn")
@@ -324,6 +326,283 @@ it("the fork tool is listed by fn.build_tools", function()
     if t.name == "fork" then found = true end
   end
   assert(found, "fork missing from the tool list")
+end)
+
+-- ----------------------------------------------------------------- fork line
+
+local STARTED = "subagent started — buffer 9, transcript: /tmp/t.straps\ncollect its answer with spawn_wait{buffer=9}"
+local FORK_LINE = "\n[fork starts a child that already holds this transcript; "
+
+local function spawn_ctx()
+  return { bufnr = state.new_session() }
+end
+
+local function read(ctx, path)
+  return registry.call("hook.after_tool.divergent", "read_file", { path = path }, "content", true, ctx)
+end
+
+local function spawned(ctx, task, ok)
+  return registry.call("hook.after_tool.divergent", "spawn", { task = task }, STARTED, ok ~= false, ctx)
+end
+
+local function in_files(names, body)
+  local dir = vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/[^/]*$")) .. "/fork-hint-" .. vim.uv.hrtime()
+  for _, name in ipairs(names) do
+    vim.fn.mkdir(vim.fn.fnamemodify(dir .. "/" .. name, ":h"), "p")
+    vim.fn.writefile({ "x" }, dir .. "/" .. name)
+  end
+  local cwd = vim.fn.getcwd()
+  vim.cmd.cd(vim.fn.fnameescape(dir))
+  local ok, err = pcall(body, dir)
+  vim.cmd.cd(vim.fn.fnameescape(cwd))
+  assert(ok, err)
+end
+
+local LONG = string.rep("x", 1500)
+
+it("the loop's hook fan-outs list both subscribers", function()
+  local function listed(hook, name)
+    for _, entry in ipairs(registry.hook_entries(hook)) do
+      if entry.name == name then return true end
+    end
+    return false
+  end
+  assert(listed("hook.after_tool", "hook.after_tool.divergent"))
+  assert(listed("hook.on_run_start", "hook.on_run_start.divergent"))
+end)
+
+it("a spawn task that names three files read here gets the fork line", function()
+  in_files({ "a.lua", "b.lua", "x-y/c.lua" }, function(dir)
+    local ctx = spawn_ctx()
+    assert(read(ctx, dir .. "/a.lua") == nil and read(ctx, "b.lua") == nil and read(ctx, "x-y/c.lua") == nil,
+      "a read_file result must stay unchanged")
+    local out = spawned(ctx, "Review a.lua, then " .. dir .. "/b.lua and x-y/c.lua.")
+    assert(out == STARTED .. FORK_LINE .. "this task names 3 files read here]", tostring(out))
+  end)
+end)
+
+it("a spawn task that names two files read here gets no fork line", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local ctx = spawn_ctx()
+    read(ctx, "a.lua"); read(ctx, "b.lua"); read(ctx, "c.lua")
+    assert(spawned(ctx, "Review a.lua and b.lua.") == nil)
+  end)
+end)
+
+it("a file name inside a longer name or path does not count as named", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local ctx = spawn_ctx()
+    read(ctx, "a.lua"); read(ctx, "b.lua"); read(ctx, "c.lua")
+    for _, other in ipairs({ "data.lua", "sub/a.lua", ".a.lua", "my-a.lua", "my_a.lua", "a.lua-old", "a.lua_old" }) do
+      assert(spawned(ctx, "Review " .. other .. ", b.lua and c.lua") == nil, other .. " counted as a.lua")
+    end
+    assert(spawned({ bufnr = ctx.bufnr }, "Review data.lua and a.lua, b.lua and c.lua") ~= nil)
+    registry.call("hook.on_run_start.divergent", ctx)
+    assert(spawned(ctx, "Review a.lua, b.lua and c.luac") == nil)
+    assert(spawned(ctx, "Review a.lua, b.lua and c.lua/init") == nil)
+    assert(spawned(ctx, "Review a.lua, b.lua and c.lua.bak") == nil)
+    assert(spawned(ctx, "Review (a.lua), `b.lua` and c.lua.") ~= nil)
+  end)
+end)
+
+it("a file whose name has no dot or slash does not count", function()
+  in_files({ "a", "b.lua", "c.lua", "sub/d" }, function()
+    local ctx = spawn_ctx()
+    read(ctx, "a"); read(ctx, "b.lua"); read(ctx, "c.lua")
+    assert(spawned(ctx, "this is a task about b.lua and c.lua") == nil)
+    read(ctx, "sub/d")
+    assert(spawned(ctx, "this is a task about b.lua, c.lua and sub/d") ~= nil)
+  end)
+end)
+
+it("no fork line when the session's own fork tool is in a category it does not hold", function()
+  local ctx = spawn_ctx()
+  registry.grant(ctx.bufnr, "spawn:gated")
+  registry.grant(ctx.bufnr, "cap:spawn")
+  registry.define({ name = "tool.fork", kind = "tool", capability = "lua", doc = "t", input_schema = { type = "object" },
+    source = "return function() return 'x' end" }, { scope = ctx.bufnr })
+  assert(spawned(ctx, LONG) == nil)
+  local other = spawn_ctx()
+  registry.grant(other.bufnr, "spawn:gated")
+  registry.grant(other.bufnr, "cap:spawn")
+  assert(spawned(other, LONG) ~= nil)
+end)
+
+it("a file named with a ./ prefix counts", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local ctx = spawn_ctx()
+    read(ctx, "a.lua"); read(ctx, "b.lua"); read(ctx, "c.lua")
+    assert(spawned(ctx, "Review x./a.lua, ./b.lua and ./c.lua") == nil)
+    assert(spawned(ctx, "Review ./a.lua, ./b.lua and ./c.lua") ~= nil)
+  end)
+end)
+
+it("a file read through a symlink counts when the task repeats the path that was read", function()
+  in_files({ "real/a.lua", "real/b.lua", "real/c.lua" }, function(dir)
+    assert(vim.uv.fs_symlink(dir .. "/real", dir .. "/link"))
+    local ctx = spawn_ctx()
+    read(ctx, "link/a.lua"); read(ctx, "./link/b.lua"); read(ctx, dir .. "/link/c.lua")
+    assert(spawned(ctx, "Review link/a.lua, link/b.lua and other/link/c.lua") == nil)
+    assert(spawned(ctx, "Review link/a.lua, link/b.lua and " .. dir .. "/link/c.lua") ~= nil)
+  end)
+end)
+
+it("a read_file that raised is not recorded", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local ctx = spawn_ctx()
+    read(ctx, "a.lua"); read(ctx, "b.lua")
+    registry.call("hook.after_tool.divergent", "read_file", { path = "c.lua" }, "read_file: no such file", false, ctx)
+    assert(spawned(ctx, "Review a.lua, b.lua and c.lua") == nil)
+    read(ctx, "c.lua")
+    assert(spawned(ctx, "Review a.lua, b.lua and c.lua") ~= nil)
+  end)
+end)
+
+it("the record stops at 256 files", function()
+  local ctx = spawn_ctx()
+  for i = 1, 258 do read(ctx, "/fork-hint-cap/f" .. i .. ".lua") end
+  assert(vim.tbl_count(vim.b[ctx.bufnr].straps_divergent_read) == 256)
+  assert(spawned(ctx, "Review /fork-hint-cap/f256.lua, /fork-hint-cap/f257.lua and /fork-hint-cap/f258.lua") == nil)
+  assert(spawned(ctx, "Review /fork-hint-cap/f254.lua, /fork-hint-cap/f255.lua and /fork-hint-cap/f256.lua") ~= nil)
+end)
+
+it("a fork starts with no record of the source's reads", function()
+  local ctx = spawn_ctx()
+  state.append_text(ctx.bufnr, "go")
+  read(ctx, "/fork-hint-copy/a.lua")
+  assert(spawned(ctx, LONG) ~= nil)
+  local child = registry.call("fn.fork", ctx.bufnr, { relation = "peer", task = "t", start = false })
+  assert(vim.b[child].straps_divergent_read == nil and vim.b[child].straps_divergent_fork_named == nil)
+end)
+
+it("a spawn result that does not report a started child gets no fork line", function()
+  local ctx = spawn_ctx()
+  local refused = "spawn: refused — subagent depth limit (1) reached; do this work yourself"
+  assert(registry.call("hook.after_tool.divergent", "spawn", { task = LONG }, refused, true, ctx) == nil)
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("one file read three ways counts once", function()
+  in_files({ "a.lua", "b.lua" }, function(dir)
+    local ctx = spawn_ctx()
+    read(ctx, "a.lua"); read(ctx, "./a.lua"); read(ctx, dir .. "/a.lua"); read(ctx, "b.lua")
+    assert(spawned(ctx, "Review a.lua and ./a.lua and " .. dir .. "/a.lua and b.lua") == nil)
+  end)
+end)
+
+it("a spawn task of 1500 bytes gets the fork line and one of 1499 bytes does not", function()
+  local ctx = spawn_ctx()
+  assert(spawned(ctx, LONG:sub(1, 1499)) == nil)
+  assert(spawned(ctx, LONG) == STARTED .. FORK_LINE .. "this task is 1500 bytes]")
+end)
+
+it("the fork line appears once per run", function()
+  local ctx = spawn_ctx()
+  assert(spawned(ctx, LONG) ~= nil)
+  assert(spawned(ctx, LONG) == nil)
+  registry.call("hook.on_run_start.divergent", ctx)
+  assert(spawned(ctx, LONG) ~= nil)
+  registry.call("hook.on_run_start.divergent", nil)
+  registry.call("hook.on_run_start.divergent", { bufnr = -1 })
+end)
+
+it("no fork line when the session's tool list omits fork", function()
+  local ctx = spawn_ctx()
+  vim.b[ctx.bufnr].straps_tool_filter = { "spawn", "read_file" }
+  assert(spawned(ctx, LONG) == nil)
+  vim.b[ctx.bufnr].straps_tool_filter = { "spawn", "fork" }
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("the fork line appears when the session's tool filter is an empty list", function()
+  local ctx = spawn_ctx()
+  vim.b[ctx.bufnr].straps_tool_filter = {}
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("no fork line at the subagent depth limit", function()
+  local ctx = spawn_ctx()
+  vim.b[ctx.bufnr].straps_spawn_depth = registry.call("fn.spawn_depth_limit")
+  assert(spawned(ctx, LONG) == nil)
+  vim.b[ctx.bufnr].straps_spawn_depth = registry.call("fn.spawn_depth_limit") - 1
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("no fork line for a gated session whose grants do not cover fork", function()
+  local readonly, by_category, by_name = spawn_ctx(), spawn_ctx(), spawn_ctx()
+  registry.grant(readonly.bufnr, "spawn:gated")
+  registry.grant(readonly.bufnr, "cap:edit")
+  assert(spawned(readonly, LONG) == nil)
+  registry.grant(by_category.bufnr, "spawn:gated")
+  registry.grant(by_category.bufnr, "cap:spawn")
+  assert(spawned(by_category, LONG) ~= nil)
+  registry.grant(by_name.bufnr, "spawn:gated")
+  registry.grant(by_name.bufnr, registry.tool_grant_key("fork"))
+  assert(spawned(by_name, LONG) ~= nil)
+end)
+
+it("no fork line for a spawn that raised, a task that is not text, or an invalid buffer", function()
+  local ctx = spawn_ctx()
+  assert(spawned(ctx, LONG, false) == nil)
+  read(ctx, "/fork-line-task/a.lua")
+  assert(registry.call("hook.after_tool.divergent", "spawn", { task = { LONG } }, STARTED, true, ctx) == nil)
+  assert(registry.call("hook.after_tool.divergent", "spawn", nil, STARTED, true, ctx) == nil)
+  assert(registry.call("hook.after_tool.divergent", "read_file", { path = 7 }, "content", true, ctx) == nil)
+  assert(registry.call("hook.after_tool.divergent", "spawn", { task = LONG }, STARTED, true, { bufnr = -1 }) == nil)
+  assert(registry.call("hook.after_tool.divergent", "bash", { task = LONG }, STARTED, true, ctx) == nil)
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("no fork line when the fork tool is not registered", function()
+  local ctx = spawn_ctx()
+  registry.remove("tool.fork", { scope = "global" })
+  local ok, out = pcall(spawned, ctx, LONG)
+  require("straps-divergent").register()
+  assert(ok, out)
+  assert(out == nil)
+  assert(registry.get("tool.fork"), "fixture: the fork tool must be registered again")
+  assert(spawned(ctx, LONG) ~= nil)
+end)
+
+it("the real spawn tool's result gets the fork line", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local ctx = spawn_ctx()
+    state.append_text(ctx.bufnr, "go")
+    read(ctx, "a.lua"); read(ctx, "b.lua"); read(ctx, "c.lua")
+    local task, child = "Review a.lua, b.lua and c.lua."
+    local started = drive(function(run)
+      run.bufnr = ctx.bufnr
+      local out = registry.call("tool.spawn", { task = task }, run)
+      child = tonumber(out:match("buffer (%d+)"))
+      pcall(loop.stop, child)
+      return out
+    end)
+    wait_idle(child)
+    local out = registry.call("hook.after_tool.divergent", "spawn", { task = task }, started, true, ctx)
+    assert(out == started .. FORK_LINE .. "this task names 3 files read here]", tostring(out))
+  end)
+end)
+
+it("the loop records the files a run reads", function()
+  in_files({ "a.lua", "b.lua", "c.lua" }, function()
+    local s = state.new_session()
+    registry.define({ name = "fn.provider", kind = "fn", doc = "test provider", source = [==[
+return function(req)
+  for _, message in ipairs(req.messages) do
+    if message.role == "assistant" then return { stop_reason = "end_turn", content = { { type = "text", text = "DONE" } } } end
+  end
+  return { stop_reason = "tool_use", content = {
+    { type = "tool_use", id = "r1", name = "read_file", input = { path = "a.lua" } },
+    { type = "tool_use", id = "r2", name = "read_file", input = { path = "b.lua" } },
+    { type = "tool_use", id = "r3", name = "read_file", input = { path = "c.lua" } } } }
+end
+]==] }, { scope = s })
+    state.append_text(s, "read the files")
+    loop.start(s)
+    wait_idle(s)
+    assert(vim.tbl_count(vim.b[s].straps_divergent_read or {}) == 3, vim.inspect(vim.b[s].straps_divergent_read))
+    assert(spawned({ bufnr = s }, "Review a.lua, b.lua and c.lua.") ~= nil)
+  end)
 end)
 
 -- ---------------------------------------------------------------------- copy

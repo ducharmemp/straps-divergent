@@ -428,6 +428,66 @@ return function()
 end
 ]==]
 
+local FORK_LINE_SRC = [==[
+return function(name, input, result, ok, ctx)
+  local bufnr = ctx and ctx.bufnr
+  if type(bufnr) ~= "number" or not vim.api.nvim_buf_is_valid(bufnr) then return end
+  if ok ~= true or type(input) ~= "table" or type(result) ~= "string" then return end
+  local read = vim.b[bufnr].straps_divergent_read
+  read = type(read) == "table" and read or {}
+  if name == "read_file" then
+    if type(input.path) ~= "string" or input.path == "" or vim.tbl_count(read) >= 256 then return end
+    local key = require("straps.state").path_key(input.path)
+    if read[key] then return end
+    read[key] = input.path:gsub("^%./", "")
+    vim.b[bufnr].straps_divergent_read = read
+    return
+  end
+  if name ~= "spawn" or type(input.task) ~= "string" or vim.b[bufnr].straps_divergent_fork_named then return end
+  if result:sub(1, 16) ~= "subagent started" then return end
+  local registry = require("straps.registry")
+  if not registry.get("tool.fork") then return end
+  local offered = vim.b[bufnr].straps_tool_filter
+  if type(offered) == "table" and #offered > 0 and not vim.tbl_contains(offered, "fork") then return end
+  local depth = tonumber(vim.b[bufnr].straps_spawn_depth) or 0
+  if depth >= (registry.try_call("fn.spawn_depth_limit") or 1) then return end
+  if not registry.child_can_call(bufnr, "fork") then return end
+  local task = input.task
+  local function names(path)
+    if not path:find("[./]") then return false end
+    local from = 1
+    while true do
+      local first, last = task:find(path, from, true)
+      if not first then return false end
+      local start = task:sub(first - 2, first - 1) == "./" and first - 2 or first
+      local before, after = task:sub(start - 1, start - 1), task:sub(last + 1, last + 2)
+      if not before:find("[%w_%.%-/]") and not after:find("^[%w_%-/]") and not after:find("^%.[%w_]") then return true end
+      from = first + 1
+    end
+  end
+  local files = 0
+  for key, given in pairs(read) do
+    if names(key) or names(vim.fn.fnamemodify(key, ":.")) or type(given) == "string" and names(given) then files = files + 1 end
+  end
+  local reason
+  if files >= 3 then
+    reason = "this task names " .. files .. " files read here"
+  elseif #task >= 1500 then
+    reason = "this task is " .. #task .. " bytes"
+  end
+  if not reason then return end
+  vim.b[bufnr].straps_divergent_fork_named = true
+  return result .. "\n[fork starts a child that already holds this transcript; " .. reason .. "]"
+end
+]==]
+
+local FORK_LINE_RESET_SRC = [==[
+return function(ctx)
+  local bufnr = ctx and ctx.bufnr
+  if type(bufnr) == "number" and vim.api.nvim_buf_is_valid(bufnr) then vim.b[bufnr].straps_divergent_fork_named = nil end
+end
+]==]
+
 local function split_cmd_of(smods)
   if smods and type(smods.tab) == "number" and smods.tab > 0 then
     return "tab split"
@@ -602,6 +662,22 @@ function M.register()
     doc = "Prompt section for straps-divergent: when to fork rather than spawn, how a"
       .. " fork's transcript is cut, and that :StrapsFork makes a peer.",
     source = PROMPT_LAYER_SRC,
+  })
+
+  define({
+    name = "hook.after_tool.divergent",
+    kind = "hook",
+    doc = "Subscriber to hook.after_tool: record the files this session reads, and append one line naming fork"
+      .. " to the result of a started spawn whose task names three or more of those files (by absolute path,"
+      .. " cwd-relative path or the path read_file was given; a name without a dot or slash does not count) or is 1500 bytes or longer. At most one line per run, and none when this session cannot call fork.",
+    source = FORK_LINE_SRC,
+  })
+
+  define({
+    name = "hook.on_run_start.divergent",
+    kind = "hook",
+    doc = "Subscriber to hook.on_run_start: let hook.after_tool.divergent name fork again in the new run.",
+    source = FORK_LINE_RESET_SRC,
   })
 
   vim.api.nvim_create_user_command("StrapsFork", fork_command, {

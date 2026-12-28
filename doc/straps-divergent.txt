@@ -254,7 +254,8 @@ cleanup failures appear in the error.
 8. DATA AND COST            *straps-divergent-data* *straps-divergent-privacy*
 
 straps-divergent makes no network requests of its own. Straps sends this
-extension's tool definition, tool results and prompt text to your session's
+extension's tool definition, tool results, prompt text and the one line it
+appends to a `spawn` result (|hook.after_tool.divergent|) to your session's
 provider with the rest of the session; the extension sends nothing else.
 Each request a fork makes resends the whole copied transcript to the fork's
 provider. That provider is the source session's, unless a Lua caller of
@@ -284,9 +285,10 @@ CONTRIBUTING.md in the repository holds the test commands.
 A registry entry is a named Straps definition (a tool, fn or hook) that you
 or the agent can redefine at runtime, for example with `:StrapsEdit`.
 
-`fn.fork`, `fn.fork_section`, `fn.system_prompt_layer.divergent` and
-`tool.fork` (|straps-divergent-tool|) are registered with `define_default`,
-so a redefinition survives a second `setup()`.
+`fn.fork`, `fn.fork_section`, `fn.system_prompt_layer.divergent`,
+`hook.after_tool.divergent`, `hook.on_run_start.divergent` and `tool.fork`
+(|straps-divergent-tool|) are registered with `define_default`, so a
+redefinition survives a second `setup()`.
 
                                                                      *fn.fork*
 fn.fork(source, opts) -> bufnr
@@ -309,5 +311,25 @@ fn.fork_section(source, child, upto, { relation, depth }) -> string
                                             *fn.system_prompt_layer.divergent*
 fn.system_prompt_layer.divergent()
 		The `# Forking` section of the system prompt.
+
+                                                   *hook.after_tool.divergent*
+hook.after_tool.divergent(name, input, result, ok, ctx) -> result?
+		Records the files the session reads with `read_file`, up to
+		256. When a `spawn` call starts a child and its task names
+		three or more of those files, or is 1500 bytes or longer, it
+		appends one line to the result: `[fork starts a child that
+		already holds this transcript; ...]`. A file counts when its
+		absolute path, its cwd-relative path or the path `read_file`
+		was given appears in the task as a whole path; a name with
+		no dot or slash does not count. At most one
+		line per run, and none when the session cannot call `fork`: the tool is absent from its tool list, it
+		is at the subagent depth limit, or its grants do not cover
+		`fork`. The record is not copied to a fork or a resumed
+		session.
+
+                                                 *hook.on_run_start.divergent*
+hook.on_run_start.divergent(ctx)
+		Lets |hook.after_tool.divergent| append its line again in the
+		new run.
 
 vim:tw=78:ts=8:noet:ft=help:norl:

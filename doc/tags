@@ -2,6 +2,8 @@
 fn.fork	straps-divergent.txt	/*fn.fork*
 fn.fork_section	straps-divergent.txt	/*fn.fork_section*
 fn.system_prompt_layer.divergent	straps-divergent.txt	/*fn.system_prompt_layer.divergent*
+hook.after_tool.divergent	straps-divergent.txt	/*hook.after_tool.divergent*
+hook.on_run_start.divergent	straps-divergent.txt	/*hook.on_run_start.divergent*
 straps-divergent	straps-divergent.txt	/*straps-divergent*
 straps-divergent-archives	straps-divergent.txt	/*straps-divergent-archives*
 straps-divergent-commands	straps-divergent.txt	/*straps-divergent-commands*

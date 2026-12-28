@@ -11,7 +11,7 @@ The first line is the command you type; the second is the tool call the agent ma
 
 A subagent is a child session that reports its final reply to the agent that started it. Straps' own `spawn` tool starts one with an empty context. A fork from the agent runs as its subagent, in parallel with the source. A fork from `:StrapsFork` is an independent session in a new split.
 
-straps-divergent makes no network requests of its own. Straps sends this extension's tool definition, tool results and prompt text to your session's provider with the rest of the session; the extension sends nothing else. Each request a fork makes resends the whole copied transcript to the fork's provider. That provider is the source session's, unless a Lua caller of `fn.fork` sets `provider`. The agent's `fork` call can pick another model of that provider, which changes the price per token. Usage charges may apply; the copied transcript counts as input tokens on every request. See `:help straps-divergent-data`.
+straps-divergent makes no network requests of its own. Straps sends this extension's tool definition, tool results, prompt text and the one line it appends to a `spawn` result to your session's provider with the rest of the session; the extension sends nothing else. Each request a fork makes resends the whole copied transcript to the fork's provider. That provider is the source session's, unless a Lua caller of `fn.fork` sets `provider`. The agent's `fork` call can pick another model of that provider, which changes the price per token. Usage charges may apply; the copied transcript counts as input tokens on every request. See `:help straps-divergent-data`.
 
 ## Requirements
 

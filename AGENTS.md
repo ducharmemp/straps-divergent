@@ -1,6 +1,6 @@
 # straps-divergent
 
-This repo is a plugin for straps.nvim. It adds a `fork` tool and a `:StrapsFork` command; both copy a session transcript into a new session through `fn.fork` in `lua/straps-divergent/init.lua`. Every entry is a registry `define_default`, so the rules in straps' own AGENTS.md apply: an edit to this file on disk does not change a running session, and `registry_define` in a session does not change this file.
+This repo is a plugin for straps.nvim. It adds a `fork` tool and a `:StrapsFork` command; both copy a session transcript into a new session through `fn.fork` in `lua/straps-divergent/init.lua`. It also appends one line naming `fork` to the result of a `spawn` whose task names three or more files the session read or is 1500 bytes or longer (`hook.after_tool.divergent`). Every entry is a registry `define_default`, so the rules in straps' own AGENTS.md apply: an edit to this file on disk does not change a running session, and `registry_define` in a session does not change this file.
 
 ## Conventions
 
