@@ -3,8 +3,6 @@
                                                             *straps-divergent*
 Fork a session into a new one that keeps the full transcript, from
 |:StrapsFork| or the agent's `fork` tool. An extension for Straps (|straps|).
-With Messenger session sync enabled, the phone receives the fork's new task
-when the fork starts. Straps omits the copied transcript from that message.
 License: MIT.
 
 ==============================================================================
@@ -19,8 +17,7 @@ CONTENTS                                           *straps-divergent-contents*
     7. Context archives ..................... |straps-divergent-archives|
     8. Data and cost ........................ |straps-divergent-data|
     9. Health check ......................... |straps-divergent-health|
-   10. Development .......................... |straps-divergent-tests|
-   11. Registry entries ..................... |straps-divergent-registry|
+   10. Registry entries ..................... |straps-divergent-registry|
 
 ==============================================================================
 1. INTRODUCTION       *straps-divergent-introduction* *straps-divergent-intro*
@@ -47,7 +44,9 @@ copied transcript as input tokens (|straps-divergent-data|).
 2. REQUIREMENTS                                *straps-divergent-requirements*
 
 - Neovim 0.11 or newer.
-- Straps, set up before this extension.
+- Straps at revision `c5b24f0` or newer, set up before this extension.
+  |hook.after_tool.divergent| calls `registry.child_can_call`, which older
+  revisions lack.
 - Straps' own requirements: `curl` and an API key or provider login.
 
 ==============================================================================
@@ -233,22 +232,26 @@ must read the file before its first edit to it.
 ==============================================================================
 7. CONTEXT ARCHIVES                                *straps-divergent-archives*
 
-Straps context management is opt-in and disabled by default. Forks without
-`[straps-context:<id>]` receipts keep the existing behavior without requiring
-an archive API.
+Straps' archive operations (`context_management.enabled`, see
+|straps-context-management|) are off by default. When they are on,
+mechanical mode archives old tool results and summary mode archives older
+assistant and tool intervals; each leaves a line that holds a
+`[straps-context:<id>]` receipt in the transcript. A fork whose copied
+blocks hold no receipt makes no archive call.
 
-For copied receipts, child and peer forks call core's
-`require("straps.context_archive").inherit(source, child, upto)`. Core
-transfers trusted access only for authorized receipts through the copied
-block cutoff, including summary descendants. Pasting a receipt ID grants no
-access. Restricted forks keep archive authorization and read-tool
-permission checks. Core persists inherited grants, so recovery survives
-closing the source buffer and reopening the fork.
+When a copied block holds a receipt, a child or peer fork calls Straps'
+`require("straps.context_archive").referenced(source, upto)`. When that
+returns references, the fork calls `inherit(source, child, upto)` after it
+copies the transcript, so the fork can read the archived text. Straps
+decides which receipts transfer; |straps-context-management| states those
+rules. Restricted forks keep archive authorization and read-tool permission
+checks.
 
-A receipt-bearing fork requires the compatible core archive API. Missing
-support or rejected inheritance refuses the fork with an error before it
-starts. An inheritance failure removes the new fork buffer and transcript;
-cleanup failures appear in the error.
+A fork with a copied receipt needs a Straps that has both functions.
+Without them, or when `referenced` fails, the fork stops with an error
+before it creates a session. When `inherit` fails, the fork removes the new
+buffer and its transcript and raises the error; a cleanup failure appears
+in the error.
 
 ==============================================================================
 8. DATA AND COST            *straps-divergent-data* *straps-divergent-privacy*
@@ -256,10 +259,16 @@ cleanup failures appear in the error.
 straps-divergent makes no network requests of its own. Straps sends this
 extension's tool definition, tool results, prompt text and the one line it
 appends to a `spawn` result (|hook.after_tool.divergent|) to your session's
-provider with the rest of the session; the extension sends nothing else.
-Each request a fork makes resends the whole copied transcript to the fork's
-provider. That provider is the source session's, unless a Lua caller of
-|fn.fork| sets `opts.provider`; then the whole copied transcript goes to that
+provider with the rest of the session. With Messenger session sync enabled
+(|straps-messenger|), the phone receives a fork's task and session title
+when the fork starts, and for a fork the agent starts, the source session's
+title and conversation ID and the fork's last known run status. The phone
+then receives the fork's replies, questions and permission requests, as for
+any synced session. Sync does not send the copied transcript. The extension
+sends nothing else. Each request a fork makes resends the whole copied
+transcript to the fork's provider.
+That provider is the source session's, unless a Lua caller of |fn.fork|
+sets `opts.provider`; then the whole copied transcript goes to that
 provider. The agent's `fork` call can pick another model of that provider,
 which changes the price per token. Usage charges may apply; the copied
 transcript counts as input tokens on every request.
@@ -275,12 +284,7 @@ transcript counts as input tokens on every request.
   `setup()` has not run.
 
 ==============================================================================
-10. DEVELOPMENT                                       *straps-divergent-tests*
-
-CONTRIBUTING.md in the repository holds the test commands.
-
-==============================================================================
-11. REGISTRY ENTRIES                               *straps-divergent-registry*
+10. REGISTRY ENTRIES                               *straps-divergent-registry*
 
 A registry entry is a named Straps definition (a tool, fn or hook) that you
 or the agent can redefine at runtime, for example with `:StrapsEdit`.

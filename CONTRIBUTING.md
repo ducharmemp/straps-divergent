@@ -16,18 +16,14 @@ nix develop --no-write-lock-file -c env STRAPS_ROOT="$PWD/../straps" bash -c 'fa
 
 `nix flake check --no-write-lock-file` runs every spec, one busted process each, against the Straps input recorded in `flake.lock`.
 
-## Known issue
+## Straps revision
 
-The flake's Straps input lacks `transcript_lines`. With that input, `tests/retention_fork_spec.lua` and `nix flake check --no-write-lock-file path:.` fail. Set `STRAPS_ROOT` to the absolute path of the sibling checkout to run the specs.
+`hook.after_tool.divergent` calls `registry.child_can_call`, which Straps added in revision `c5b24f0`. With an older Straps, `tests/fork_spec.lua` fails with `attempt to call field 'child_can_call' (a nil value)`. `flake.lock` pins Straps `b226401`, which has the function.
 
 ## Verify the result
 
-With the sibling checkout, each busted run must report zero failures, errors and pending cases. `:checkhealth straps-divergent` reports setup and registration without forking.
+Each busted run must report zero failures, errors and pending cases. `:checkhealth straps-divergent` reports setup and registration without forking.
 
 ## Documentation
 
-Behavior changes go in `doc/straps-divergent.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases. This repository tracks `doc/tags`; regenerate it after editing the help file:
-
-```sh
-nvim --clean --headless -c 'helptags doc' -c q
-```
+Behavior changes go in `doc/straps-divergent.txt` in the same change. Change `README.md` only when the change alters the pitch, the requirements, the install steps, the quick start, the headline features or a data disclosure; the README holds no full option reference, limits or edge cases.

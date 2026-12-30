@@ -1,5 +1,5 @@
 {
-  description = "straps-divergent — fork a straps.nvim session's transcript into a parallel session";
+  description = "straps-divergent — fork a Straps session's transcript into a parallel session";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -20,7 +20,7 @@
         src = self;
         dependencies = [ straps.packages.${pkgs.stdenv.hostPlatform.system}.default ];
         meta = {
-          description = "Fork a straps.nvim session's transcript into a parallel session";
+          description = "Fork a Straps session's transcript into a parallel session";
           license = nixpkgs.lib.licenses.mit;
         };
       };
@@ -50,7 +50,7 @@
           in
           {
             options.plugins.straps-divergent = {
-              enable = lib.mkEnableOption "straps-divergent, the straps.nvim session fork tool";
+              enable = lib.mkEnableOption "straps-divergent, the Straps session fork tool";
               package = lib.mkOption {
                 type = lib.types.package;
                 default = mkPlugin pkgs;
