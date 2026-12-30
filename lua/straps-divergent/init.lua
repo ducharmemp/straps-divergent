@@ -49,6 +49,26 @@ local function fork(source, opts)
     end
   end
   local lines = vim.api.nvim_buf_get_lines(source, 0, blocks[upto].last_lnum, false)
+  local loaded, attachments = pcall(require, "straps.attachments")
+  if not loaded or type(attachments) ~= "table" or type(attachments.inherit) ~= "function" then
+    attachments = nil
+    local function check_line(line)
+      local id = line:match("^%[straps image ([0-9a-f]+):")
+      if id and #id == 32 then
+        error("fn.fork: copied images require straps.attachments.inherit. Update Straps or cut before the first image.", 0)
+      end
+    end
+    for i = 1, upto do
+      local b = blocks[i]
+      if b.kind == "user" or b.kind == "tool_result" then
+        if state.match_marker then
+          local _, _, text = state.match_marker(lines[b.marker_lnum])
+          if text then check_line(text) end
+        end
+        for n = b.first_lnum, b.last_lnum do check_line(lines[n]) end
+      end
+    end
+  end
   local archive
   local has_receipt = false
   for i = 1, upto do
@@ -81,27 +101,6 @@ local function fork(source, opts)
     vim.b[child].straps_context_management = vim.deepcopy(context_management)
   end
   vim.api.nvim_buf_set_lines(child, 0, -1, false, lines)
-  if archive then
-    local ok, inherited, err = pcall(archive.inherit, source, child, upto)
-    if not ok or inherited ~= true then
-      local path = vim.api.nvim_buf_get_name(child)
-      local file_backed = vim.bo[child].buftype == ""
-      local cleaned, cleanup_err = pcall(vim.api.nvim_buf_delete, child, { force = true })
-      if file_backed then
-        for _, suffix in ipairs({ "", ".meta" }) do
-          local target = path .. suffix
-          if vim.fn.filereadable(target) == 1 and vim.fn.delete(target) ~= 0 then
-            cleaned = false
-            cleanup_err = "could not remove " .. target
-          end
-        end
-      end
-      local reason = ok and (err or "archive inheritance did not succeed") or inherited
-      error("fn.fork: context archive inheritance failed: " .. tostring(reason)
-        .. (cleaned and "" or ("; fork cleanup failed: " .. tostring(cleanup_err))), 0)
-    end
-  end
-
   local cblocks = state.list_blocks(child)
   local sys = cblocks[1]
   local at = sys.marker_lnum
@@ -246,6 +245,39 @@ local function fork(source, opts)
     end
   end
 
+  local rollback
+  local function abort(reason)
+    if rollback then
+      local ok, err = pcall(rollback)
+      if not ok then reason = reason .. "; image rollback failed: " .. tostring(err) end
+    end
+    local path = vim.api.nvim_buf_get_name(child)
+    local file_backed = vim.bo[child].buftype == ""
+    local cleaned, cleanup_err = pcall(vim.api.nvim_buf_delete, child, { force = true })
+    if file_backed then
+      for _, suffix in ipairs({ "", ".meta" }) do
+        local target = path .. suffix
+        if vim.fn.filereadable(target) == 1 and vim.fn.delete(target) ~= 0 then
+          cleaned = false
+          cleanup_err = "could not remove " .. target
+        end
+      end
+    end
+    error("fn.fork: " .. reason .. (cleaned and "" or ("; fork cleanup failed: " .. tostring(cleanup_err))), 0)
+  end
+  if attachments then
+    local ok, undo = pcall(attachments.inherit, source, child, opts.upto and upto)
+    if not ok then abort("image inheritance failed: " .. tostring(undo)) end
+    if type(undo) ~= "function" then abort("straps.attachments.inherit must return a rollback function") end
+    rollback = undo
+  end
+  if archive then
+    local ok, inherited, err = pcall(archive.inherit, source, child, upto)
+    if not ok or inherited ~= true then
+      local reason = ok and (err or "archive inheritance did not succeed") or inherited
+      abort("context archive inheritance failed: " .. tostring(reason))
+    end
+  end
   if type(opts.split) == "string" and opts.split ~= "" then
     local prev = vim.api.nvim_get_current_win()
     local ok, err = pcall(require("straps.ui").show_session, child, opts.split)
@@ -258,7 +290,8 @@ local function fork(source, opts)
     end
   end
   if start then
-    loop.start(child, { submitted = task, source = relation == "child" and "agent" or "user" })
+    local ok, err = pcall(loop.start, child, { submitted = task, source = relation == "child" and "agent" or "user" })
+    if not ok then abort("could not start the fork: " .. tostring(err)) end
   end
   return child
 end
@@ -583,6 +616,7 @@ function M.register()
       .. " spawn_wait; 'peer' leaves the fork independent. Copies the source's grants"
       .. " unless opts.readonly or opts.allow (a validated grant list) gates the fork,"
       .. " plus its tool filter and provider/model/effort (opts.provider/model/effort override),"
+      .. " inherits images without the source's permission to send them,"
       .. " and chains the fork's registry scope under the source. A copy of the whole"
       .. " transcript also copies the source's straps_seen_ticks; with an earlier upto,"
       .. " or an unanswered call other than fork, each entry gets tick -1, which matches no changedtick, so fn.check_writer"
@@ -618,7 +652,8 @@ function M.register()
       .. " final reply with spawn_wait, exactly as for spawn, and a [straps] notice"
       .. " arrives when it finishes. Without allow/readonly the fork holds this session's"
       .. " permission grants and session-scoped tools; it counts against the subagent"
-      .. " depth limit and loses ask_user (the parent is its correspondent). Tool calls"
+      .. " depth limit and loses ask_user (the parent is its correspondent). The fork needs"
+      .. " its own permission to send copied images to the provider. Tool calls"
       .. " issued after the fork call in this turn run only here; the fork sees them as"
       .. " 'not run in this fork'. Parameters: task (required); upto (optional): a block"
       .. " number from transcript_excise's listing, the fork sees blocks 1..upto (2 or"

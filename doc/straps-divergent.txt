@@ -267,11 +267,20 @@ then receives the fork's replies, questions and permission requests, as for
 any synced session. Sync does not send the copied transcript. The extension
 sends nothing else. Each request a fork makes resends the whole copied
 transcript to the fork's provider.
-That provider is the source session's, unless a Lua caller of |fn.fork|
+The fork uses the source session's provider unless a Lua caller of |fn.fork|
 sets `opts.provider`; then the whole copied transcript goes to that
 provider. The agent's `fork` call can pick another model of that provider,
 which changes the price per token. Usage charges may apply; the copied
 transcript counts as input tokens on every request.
+
+Both `fork` and |:StrapsFork| inherit images from blocks through `upto`.
+The fork copies active snapshots and keeps receipts for retired images.
+A full fork requires every active receipt. Restore missing receipts or
+release the affected images before you retry.
+Purge each session with :StrapsPurgeImages to delete its copies. Straps asks
+for approval before sending active images from the fork. If Straps lacks
+`straps.attachments.inherit`, cut the copy before the first image receipt
+or update Straps.
 
 ==============================================================================
 9. HEALTH CHECK                                      *straps-divergent-health*
