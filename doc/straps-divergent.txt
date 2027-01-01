@@ -192,9 +192,10 @@ The agent calls it from a running session. The tool:
 
 The fork is a subagent of the source: `spawn_wait{ buffers = { N } }`
 collects its final reply, the completion notice
-(|hook.on_run_end.notify_parent|) arrives when it ends, |:StrapsStop| on the
-source stops it, and it counts against `config.max_spawn_depth` (the tool
-stays listed at the limit and refuses there).
+(|hook.on_run_end.notify_parent|) arrives when it ends and starts the
+source if it is idle, |:StrapsStop| on the source stops it, and it counts
+against `config.max_spawn_depth` (the tool stays listed at the limit and
+refuses there).
 
 Grants:
 - Without `readonly` or `allow`, the fork copies the source's permission
